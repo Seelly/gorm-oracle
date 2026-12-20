@@ -3,6 +3,11 @@ package oracle
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
 	"github.com/seelly/gorm-oracle/clauses"
 	oracle "github.com/sijms/go-ora/v2"
 	"github.com/thoas/go-funk"
@@ -12,9 +17,6 @@ import (
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/migrator"
 	"gorm.io/gorm/schema"
-	"regexp"
-	"strconv"
-	"strings"
 )
 
 type Config struct {
@@ -29,7 +31,21 @@ type Dialector struct {
 }
 
 func BuildUrl(server string, port int, service, user, password string, options map[string]string) string {
-	return oracle.BuildUrl(server, port, service, user, password, options)
+	opts := make(map[string]string, len(options)+1)
+	hasConnectTimeout := false
+	for k, v := range options {
+		opts[k] = v
+		switch strings.ToUpper(k) {
+		case "CONNECT TIMEOUT", "CONNECTION TIMEOUT":
+			hasConnectTimeout = true
+		}
+	}
+	if !hasConnectTimeout {
+		opts["CONNECT TIMEOUT"] = "0"
+	}
+	raw := oracle.BuildUrl(server, port, service, "", "", opts)
+	userinfo := url.UserPassword(user, password).String()
+	return strings.Replace(raw, "oracle://:@", "oracle://"+userinfo+"@", 1)
 }
 func Open(dsn string) gorm.Dialector {
 	return &Dialector{Config: &Config{DSN: dsn}}
@@ -48,7 +64,9 @@ func (d Dialector) Name() string {
 }
 
 func (d Dialector) Initialize(db *gorm.DB) (err error) {
-	d.DefaultStringSize = 1024
+	if d.DefaultStringSize == 0 {
+		d.DefaultStringSize = 1024
+	}
 
 	// register callbacks
 	//callbacks.RegisterDefaultCallbacks(db, &callbacks.Config{WithReturning: true})
@@ -79,6 +97,8 @@ func (d Dialector) ClauseBuilders() map[string]clause.ClauseBuilder {
 	}
 }
 
+var logicalOpRegexp = regexp.MustCompile(`(?i)\b(and|or)\b`)
+
 func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 	if where, ok := c.Expression.(clause.Where); ok {
 		builder.WriteString(" WHERE ")
@@ -108,20 +128,17 @@ func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 				case clause.OrConditions:
 					if len(v.Exprs) == 1 {
 						if e, ok := v.Exprs[0].(clause.Expr); ok {
-							sql := strings.ToLower(e.SQL)
-							wrapInParentheses = strings.Contains(sql, "and") || strings.Contains(sql, "or")
+							wrapInParentheses = logicalOpRegexp.MatchString(e.SQL)
 						}
 					}
 				case clause.AndConditions:
 					if len(v.Exprs) == 1 {
 						if e, ok := v.Exprs[0].(clause.Expr); ok {
-							sql := strings.ToLower(e.SQL)
-							wrapInParentheses = strings.Contains(sql, "and") || strings.Contains(sql, "or")
+							wrapInParentheses = logicalOpRegexp.MatchString(e.SQL)
 						}
 					}
 				case clause.Expr:
-					sql := strings.ToLower(v.SQL)
-					wrapInParentheses = strings.Contains(sql, "and") || strings.Contains(sql, "or")
+					wrapInParentheses = logicalOpRegexp.MatchString(v.SQL)
 				}
 			}
 
@@ -132,15 +149,19 @@ func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 				wrapInParentheses = false
 			} else {
 				if e, ok := expr.(clause.IN); ok && len(e.Values) > 0 {
-					if values, ok := e.Values[0].([]interface{}); ok {
-						if len(values) > 1 {
-							newExpr := clauses.IN{
-								Column: expr.(clause.IN).Column,
-								Values: expr.(clause.IN).Values,
-							}
-							newExpr.Build(builder)
-							continue
+					var values []interface{}
+					if nested, ok := e.Values[0].([]interface{}); ok {
+						values = nested
+					} else {
+						values = e.Values
+					}
+					if len(values) > clauses.MaxINClauseValues {
+						newExpr := clauses.IN{
+							Column: e.Column,
+							Values: values,
 						}
+						newExpr.Build(builder)
+						continue
 					}
 				}
 
@@ -153,7 +174,9 @@ func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 func (d Dialector) RewriteLimit(c clause.Clause, builder clause.Builder) {
 	if limit, ok := c.Expression.(clause.Limit); ok {
 		if stmt, ok := builder.(*gorm.Statement); ok {
-			if _, ok := stmt.Clauses["ORDER BY"]; !ok {
+			_, hasOrderBy := stmt.Clauses["ORDER BY"]
+			_, hasGroupBy := stmt.Clauses["GROUP BY"]
+			if !hasOrderBy && !hasGroupBy && !stmt.Distinct {
 				s := stmt.Schema
 				builder.WriteString("ORDER BY ")
 				if s != nil && s.PrioritizedPrimaryField != nil {
@@ -190,7 +213,7 @@ func (d Dialector) RewriteLimit(c clause.Clause, builder clause.Builder) {
 }
 
 func (d Dialector) DefaultValueOf(*schema.Field) clause.Expression {
-	return clause.Expr{SQL: "VALUES (DEFAULT)"}
+	return clause.Expr{SQL: "DEFAULT"}
 }
 
 func (d Dialector) Migrator(db *gorm.DB) gorm.Migrator {
@@ -211,7 +234,26 @@ func (d Dialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v inter
 }
 
 func (d Dialector) QuoteTo(writer clause.Writer, str string) {
-	writer.WriteString(str)
+	if str == "" {
+		return
+	}
+	parts := strings.Split(str, ".")
+	for idx, part := range parts {
+		if idx > 0 {
+			writer.WriteByte('.')
+		}
+		if part == "*" || (strings.HasPrefix(part, `"`) && strings.HasSuffix(part, `"`)) {
+			writer.WriteString(part)
+			continue
+		}
+		if IsReservedWord(part) {
+			writer.WriteByte('"')
+			writer.WriteString(part)
+			writer.WriteByte('"')
+		} else {
+			writer.WriteString(part)
+		}
+	}
 }
 
 var numericPlaceholder = regexp.MustCompile(`:(\d+)`)
@@ -250,7 +292,7 @@ func (d Dialector) DataTypeOf(field *schema.Field) string {
 		switch {
 		case field.DataType == schema.Float:
 			sqlType = "FLOAT"
-		case field.Size <= 8:
+		case field.Size > 0 && field.Size <= 8:
 			sqlType = "SMALLINT"
 		}
 		addAutoIncrementWhenAvailable()
@@ -270,7 +312,7 @@ func (d Dialector) DataTypeOf(field *schema.Field) string {
 			}
 		}
 
-		if size >= 2000 {
+		if size > 4000 {
 			sqlType = "CLOB"
 		} else {
 			sqlType = fmt.Sprintf("VARCHAR2(%d)", size)
@@ -294,18 +336,19 @@ func (d Dialector) DataTypeOf(field *schema.Field) string {
 			panic(fmt.Sprintf("invalid sql type %s (%s) for oracle", field.FieldType.Name(), field.FieldType.String()))
 		}
 
-		notNull, _ := field.TagSettings["NOT NULL"]
-		unique, _ := field.TagSettings["UNIQUE"]
-		additionalType := fmt.Sprintf("%s %s", notNull, unique)
-		if value, ok := field.TagSettings["DEFAULT"]; ok {
-			additionalType = fmt.Sprintf("%s %s %s%s", "DEFAULT", value, additionalType, func() string {
-				if value, ok := field.TagSettings["COMMENT"]; ok {
-					return " COMMENT " + value
-				}
-				return ""
-			}())
+		var extras []string
+		if value, ok := field.TagSettings["DEFAULT"]; ok && value != "" {
+			extras = append(extras, "DEFAULT "+value)
 		}
-		sqlType = fmt.Sprintf("%v %v", sqlType, additionalType)
+		if notNull, ok := field.TagSettings["NOT NULL"]; ok && notNull != "" {
+			extras = append(extras, notNull)
+		}
+		if unique, ok := field.TagSettings["UNIQUE"]; ok && unique != "" {
+			extras = append(extras, unique)
+		}
+		if len(extras) > 0 {
+			sqlType = fmt.Sprintf("%s %s", sqlType, strings.Join(extras, " "))
+		}
 	}
 
 	return sqlType
