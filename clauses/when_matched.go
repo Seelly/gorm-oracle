@@ -14,26 +14,31 @@ func (w WhenMatched) Name() string {
 }
 
 func (w WhenMatched) Build(builder clause.Builder) {
-	if len(w.Set) > 0 {
-		builder.WriteString(" THEN")
-		builder.WriteString(" UPDATE ")
-		builder.WriteString(w.Name())
-		builder.WriteByte(' ')
-		w.Build(builder)
-
-		buildWhere := func(where clause.Where) {
-			builder.WriteString(where.Name())
-			builder.WriteByte(' ')
-			where.Build(builder)
-		}
-
-		if len(w.Where.Exprs) > 0 {
-			buildWhere(w.Where)
-		}
-
-		if len(w.Delete.Exprs) > 0 {
-			builder.WriteString(" DELETE ")
-			buildWhere(w.Delete)
-		}
+	if len(w.Set) == 0 {
+		return
 	}
+	builder.WriteString("THEN UPDATE SET ")
+	w.Set.Build(builder)
+
+	buildWhere := func(where clause.Where) {
+		builder.WriteByte(' ')
+		builder.WriteString(where.Name())
+		builder.WriteByte(' ')
+		where.Build(builder)
+	}
+
+	if len(w.Where.Exprs) > 0 {
+		buildWhere(w.Where)
+	}
+
+	if len(w.Delete.Exprs) > 0 {
+		builder.WriteString(" DELETE")
+		buildWhere(w.Delete)
+	}
+}
+
+// MergeClause merges when matched clauses.
+func (w WhenMatched) MergeClause(c *clause.Clause) {
+	c.Name = w.Name()
+	c.Expression = w
 }

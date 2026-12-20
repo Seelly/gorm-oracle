@@ -18,9 +18,14 @@ func MergeDefaultExcludeName() string {
 	return "exclude"
 }
 
-// Build build from clause
+// Build builds the MERGE INTO ... USING (...) exclude ON (...) clause.
 func (merge Merge) Build(builder clause.Builder) {
-	clause.Insert{}.Build(builder)
+	builder.WriteString("INTO ")
+	if merge.Table.Name != "" {
+		builder.WriteQuoted(merge.Table)
+	} else {
+		builder.WriteQuoted(clause.Table{Name: clause.CurrentTable})
+	}
 	builder.WriteString(" USING (")
 	for idx, iface := range merge.Using {
 		if idx > 0 {
@@ -35,15 +40,15 @@ func (merge Merge) Build(builder clause.Builder) {
 	builder.WriteString(" ON (")
 	for idx, on := range merge.On {
 		if idx > 0 {
-			builder.WriteString(", ")
+			builder.WriteString(" AND ")
 		}
 		on.Build(builder)
 	}
-	builder.WriteString(")")
+	builder.WriteByte(')')
 }
 
-// MergeClause merge values clauses
-func (merge Merge) MergeClause(clause *clause.Clause) {
-	clause.Name = merge.Name()
-	clause.Expression = merge
+// MergeClause merges merge clauses.
+func (merge Merge) MergeClause(c *clause.Clause) {
+	c.Name = merge.Name()
+	c.Expression = merge
 }
