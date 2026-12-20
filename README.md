@@ -26,12 +26,13 @@ type TestBean struct {
 }
 
 func main(){
-    // 建议显式配置超时参数（go-ora v2.9.0 默认 read timeout 为 0，connect timeout 默认 1 分钟）
-    options := map[string]string{
-        "CONNECTION TIMEOUT": "30",
-        "TIMEOUT":            "30",
-    }
-    databaseURL := oracle.BuildUrl(server, port, service, user, password, options)
+    // BuildUrl 默认将 CONNECT TIMEOUT 设为 0（不超时），go-ora v2.9.0 默认 read timeout 也为 0。
+    // 如需限制超时，可按需通过 options 显式传入：
+    // options := map[string]string{
+    //     "CONNECT TIMEOUT": "30",
+    //     "TIMEOUT":         "30",
+    // }
+    databaseURL := oracle.BuildUrl(server, port, service, user, password, nil)
     db, err := gorm.Open(oracle.Open(databaseURL), &gorm.Config{
         PrepareStmt: false,
     })
@@ -44,9 +45,13 @@ func main(){
 
 ## Notes & Known Limitations
 - **Underlying driver**: `github.com/sijms/go-ora/v2 v2.9.0` (excludes known buggy versions `v2.8.8` / `v2.8.9`).
-- **Timeouts (`go-ora` v2.9.0)**: Default `read timeout` changed to `0` (no timeout) and `connect timeout` defaults to 1 minute. Always set explicit timeout options in production.
+- **Timeouts**: Both connect timeout (`BuildUrl` defaults `CONNECT TIMEOUT=0`) and read timeout (`go-ora` v2.9.0 default `0`) default to no timeout so callers decide explicitly.
 - **Prepared statements**: Keep `PrepareStmt: false` in `gorm.Config` to avoid cursor sequence errors (`ORA-01002`).
-- **Known limitations**:
-  - `IN (...)` lists with more than 1000 items are not automatically split (`ORA-01795` on Oracle < 23ai).
-  - `Migrator.RenameIndex` is not implemented (`panic("TODO")`), and `AutoMigrate` / `OnConflict` (`MERGE`) are not thoroughly validated for production use.
+- **Fixed in `v1.1.0`**:
+  - Removed `.idea/` from git history, repaired `go.sum`, and added unit tests for both root and `clauses` packages.
+  - Fixed panics (`RewriteLimit` nil limit, `RewriteWhere` empty `IN`, `Create` nil statement/empty slice, `*Dialector` type assertion).
+  - Fixed `BuildUrl` special-character escaping (including `@`), `IN (...)` > 1000 chunking (`ORA-01795`), `MERGE` / `OnConflict`, `ReturningInto`, transactional batch `Create` with accumulated `RowsAffected`, `Migrator` Oracle SQL syntax & dictionary upper-casing, `QuoteTo` reserved-word quoting, and `DataTypeOf` / `DefaultValueOf` issues.
+  - Removed unused `emirpasic/gods` and `thoas/go-funk` dependencies.
+- **Remaining limitation**:
+  - Pagination uses `OFFSET ... FETCH NEXT ... ROWS ONLY`, which requires Oracle 12c+.
 - **New projects**: Consider evaluating [`github.com/godoes/gorm-oracle`](https://github.com/godoes/gorm-oracle), which is actively maintained.
