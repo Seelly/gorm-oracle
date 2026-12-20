@@ -122,8 +122,8 @@ func TestBuildUrlDefaultsAndEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go_ora.ParseConfig failed on %q: %v", dsn, err)
 	}
-	if cfg.ConnectTimeout != 0 {
-		t.Fatalf("expected default ConnectTimeout 0, got %v", cfg.ConnectTimeout)
+	if cfg.ConnectTimeout != 60*time.Second {
+		t.Fatalf("expected default ConnectTimeout 60s, got %v", cfg.ConnectTimeout)
 	}
 	if cfg.Timeout != 0 {
 		t.Fatalf("expected default Timeout 0, got %v", cfg.Timeout)

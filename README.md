@@ -26,8 +26,8 @@ type TestBean struct {
 }
 
 func main(){
-    // BuildUrl 默认将 CONNECT TIMEOUT 设为 0（不超时），go-ora v2.9.0 默认 read timeout 也为 0。
-    // 如需限制超时，可按需通过 options 显式传入：
+    // 默认沿用 go-ora v2.9.0：连接超时（CONNECT TIMEOUT）60s，SQL 读取超时（TIMEOUT）0（不超时）。
+    // 如需自定义超时，可通过 options 显式传入：
     // options := map[string]string{
     //     "CONNECT TIMEOUT": "30",
     //     "TIMEOUT":         "30",
@@ -45,8 +45,10 @@ func main(){
 
 ## Notes & Known Limitations
 - **Underlying driver**: `github.com/sijms/go-ora/v2 v2.9.0` (excludes known buggy versions `v2.8.8` / `v2.8.9`).
-- **Timeouts**: Both connect timeout (`BuildUrl` defaults `CONNECT TIMEOUT=0`) and read timeout (`go-ora` v2.9.0 default `0`) default to no timeout so callers decide explicitly.
+- **Timeouts**: Follows `go-ora` v2.9.0 defaults — TCP connect timeout (`CONNECT TIMEOUT`) is `60s`, read/SQL execution timeout (`TIMEOUT`) is `0` (no timeout). Override explicitly via `options` when needed.
 - **Prepared statements**: Keep `PrepareStmt: false` in `gorm.Config` to avoid cursor sequence errors (`ORA-01002`).
+- **Changes in `v1.1.1`**:
+  - Restored `go-ora` default `60s` connect timeout in `BuildUrl` (instead of overriding `CONNECT TIMEOUT` to `0`).
 - **Fixed in `v1.1.0`**:
   - Removed `.idea/` from git history, repaired `go.sum`, and added unit tests for both root and `clauses` packages.
   - Fixed panics (`RewriteLimit` nil limit, `RewriteWhere` empty `IN`, `Create` nil statement/empty slice, `*Dialector` type assertion).

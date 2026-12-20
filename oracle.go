@@ -31,19 +31,7 @@ type Dialector struct {
 }
 
 func BuildUrl(server string, port int, service, user, password string, options map[string]string) string {
-	opts := make(map[string]string, len(options)+1)
-	hasConnectTimeout := false
-	for k, v := range options {
-		opts[k] = v
-		switch strings.ToUpper(k) {
-		case "CONNECT TIMEOUT", "CONNECTION TIMEOUT":
-			hasConnectTimeout = true
-		}
-	}
-	if !hasConnectTimeout {
-		opts["CONNECT TIMEOUT"] = "0"
-	}
-	raw := oracle.BuildUrl(server, port, service, "", "", opts)
+	raw := oracle.BuildUrl(server, port, service, "", "", options)
 	userinfo := url.UserPassword(user, password).String()
 	return strings.Replace(raw, "oracle://:@", "oracle://"+userinfo+"@", 1)
 }
