@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,7 +97,35 @@ func (d Dialector) ClauseBuilders() map[string]clause.ClauseBuilder {
 	}
 }
 
-var logicalOpRegexp = regexp.MustCompile(`(?i)\b(and|or)\b`)
+var (
+	logicalOpRegexp = regexp.MustCompile(`(?i)\b(and|or)\b`)
+	inExprRegexp    = regexp.MustCompile(`(?i)^\s*([\w."]+)\s+IN\s*\?\s*$`)
+)
+
+func expandLargeINExpr(expr clause.Expr) (clause.Expression, bool) {
+	if len(expr.Vars) != 1 {
+		return nil, false
+	}
+	matches := inExprRegexp.FindStringSubmatch(expr.SQL)
+	if len(matches) != 2 {
+		return nil, false
+	}
+	rv := reflect.ValueOf(expr.Vars[0])
+	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) {
+		return nil, false
+	}
+	if rv.Len() <= clauses.MaxINClauseValues {
+		return nil, false
+	}
+	vals := make([]interface{}, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		vals[i] = rv.Index(i).Interface()
+	}
+	return clauses.IN{
+		Column: clause.Column{Name: matches[1]},
+		Values: vals,
+	}, true
+}
 
 func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 	if where, ok := c.Expression.(clause.Where); ok {
@@ -160,6 +189,12 @@ func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 							Values: values,
 						}
 						newExpr.Build(builder)
+						continue
+					}
+				}
+				if e, ok := expr.(clause.Expr); ok {
+					if expanded, ok := expandLargeINExpr(e); ok {
+						expanded.Build(builder)
 						continue
 					}
 				}

@@ -44,6 +44,18 @@ func normalizeValue(val interface{}) interface{} {
 	return val
 }
 
+func dummyTableName(d gorm.Dialector) string {
+	switch v := d.(type) {
+	case Dialector:
+		return v.DummyTableName()
+	case *Dialector:
+		if v != nil {
+			return v.DummyTableName()
+		}
+	}
+	return "DUAL"
+}
+
 func Create(db *gorm.DB) {
 	stmt := db.Statement
 	if stmt == nil || stmt.Schema == nil {
@@ -95,7 +107,7 @@ func Create(db *gorm.DB) {
 			Table: clause.Table{Name: stmt.Table},
 			Using: []clause.Interface{
 				clause.Select{Columns: selectCols},
-				clause.From{Tables: []clause.Table{{Name: db.Dialector.(Dialector).DummyTableName()}}},
+				clause.From{Tables: []clause.Table{{Name: dummyTableName(db.Dialector)}}},
 			},
 			On: onExprs,
 		})

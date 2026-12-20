@@ -24,7 +24,7 @@ func oracleDictName(name string) string {
 
 func (m Migrator) CurrentDatabase() (name string) {
 	m.DB.Raw(
-		fmt.Sprintf(`SELECT ORA_DATABASE_NAME as "Current Database" FROM %s`, m.Dialector.(Dialector).DummyTableName()),
+		fmt.Sprintf(`SELECT ORA_DATABASE_NAME as "Current Database" FROM %s`, dummyTableName(m.Dialector)),
 	).Row().Scan(&name)
 	return
 }
