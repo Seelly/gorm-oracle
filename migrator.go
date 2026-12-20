@@ -13,6 +13,15 @@ type Migrator struct {
 	migrator.Migrator
 }
 
+// oracleDictName returns the name as stored in Oracle USER_* data dictionary views.
+// Unquoted identifiers are folded to upper case; double-quoted identifiers preserve case.
+func oracleDictName(name string) string {
+	if len(name) >= 2 && strings.HasPrefix(name, `"`) && strings.HasSuffix(name, `"`) {
+		return name[1 : len(name)-1]
+	}
+	return strings.ToUpper(name)
+}
+
 func (m Migrator) CurrentDatabase() (name string) {
 	m.DB.Raw(
 		fmt.Sprintf(`SELECT ORA_DATABASE_NAME as "Current Database" FROM %s`, m.Dialector.(Dialector).DummyTableName()),
@@ -21,8 +30,7 @@ func (m Migrator) CurrentDatabase() (name string) {
 }
 
 func (m Migrator) CreateTable(values ...interface{}) error {
-	m.TryQuotifyReservedWords(values)
-	m.TryRemoveOnUpdate(values)
+	m.TryRemoveOnUpdate(values...)
 	return m.Migrator.CreateTable(values...)
 }
 
@@ -46,7 +54,7 @@ func (m Migrator) HasTable(value interface{}) bool {
 	var count int64
 
 	m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		return m.DB.Raw("SELECT COUNT(*) FROM USER_TABLES WHERE TABLE_NAME = ?", stmt.Table).Row().Scan(&count)
+		return m.DB.Raw("SELECT COUNT(*) FROM USER_TABLES WHERE TABLE_NAME = ?", oracleDictName(stmt.Table)).Row().Scan(&count)
 	})
 
 	return count > 0
@@ -79,25 +87,26 @@ func (m Migrator) RenameTable(oldName, newName interface{}) (err error) {
 		return
 	}
 
-	return m.DB.Exec("RENAME TABLE ? TO ?",
+	return m.DB.Exec("ALTER TABLE ? RENAME TO ?",
 		clause.Table{Name: oldTable},
 		clause.Table{Name: newTable},
 	).Error
 }
 
 func (m Migrator) AddColumn(value interface{}, field string) error {
-	if !m.HasColumn(value, field) {
+	if m.HasColumn(value, field) {
 		return nil
 	}
 
+	fieldName := field
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		if field := stmt.Schema.LookUpField(field); field != nil {
+		if f := stmt.Schema.LookUpField(fieldName); f != nil {
 			return m.DB.Exec(
 				"ALTER TABLE ? ADD ? ?",
-				clause.Table{Name: stmt.Table}, clause.Column{Name: field.DBName}, m.DB.Migrator().FullDataTypeOf(field),
+				clause.Table{Name: stmt.Table}, clause.Column{Name: f.DBName}, m.DB.Migrator().FullDataTypeOf(f),
 			).Error
 		}
-		return fmt.Errorf("failed to look up field with name: %s", field)
+		return fmt.Errorf("failed to look up field with name: %s", fieldName)
 	})
 }
 
@@ -107,12 +116,12 @@ func (m Migrator) DropColumn(value interface{}, name string) error {
 	}
 
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		if field := stmt.Schema.LookUpField(name); field != nil {
-			name = field.DBName
+		if f := stmt.Schema.LookUpField(name); f != nil {
+			name = f.DBName
 		}
 
 		return m.DB.Exec(
-			"ALTER TABLE ? DROP ?",
+			"ALTER TABLE ? DROP COLUMN ?",
 			clause.Table{Name: stmt.Table},
 			clause.Column{Name: name},
 		).Error
@@ -120,28 +129,38 @@ func (m Migrator) DropColumn(value interface{}, name string) error {
 }
 
 func (m Migrator) AlterColumn(value interface{}, field string) error {
-	field = strings.ToUpper(field)
-	if !m.HasColumn(value, field) {
+	fieldName := field
+	if !m.HasColumn(value, fieldName) {
 		return nil
 	}
 
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		if field := stmt.Schema.LookUpField(field); field != nil {
+		if f := stmt.Schema.LookUpField(fieldName); f != nil {
 			return m.DB.Exec(
 				"ALTER TABLE ? MODIFY ? ?",
 				clause.Table{Name: stmt.Table},
-				clause.Column{Name: field.DBName},
-				m.FullDataTypeOf(field),
+				clause.Column{Name: f.DBName},
+				m.FullDataTypeOf(f),
 			).Error
 		}
-		return fmt.Errorf("failed to look up field with name: %s", field)
+		return fmt.Errorf("failed to look up field with name: %s", fieldName)
 	})
 }
 
 func (m Migrator) HasColumn(value interface{}, field string) bool {
 	var count int64
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		return m.DB.Raw("SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ?", stmt.Table, field).Row().Scan(&count)
+		colName := field
+		if stmt.Schema != nil {
+			if f := stmt.Schema.LookUpField(field); f != nil {
+				colName = f.DBName
+			}
+		}
+		return m.DB.Raw(
+			"SELECT COUNT(*) FROM USER_TAB_COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ?",
+			oracleDictName(stmt.Table),
+			oracleDictName(colName),
+		).Row().Scan(&count)
 	}) == nil && count > 0
 }
 
@@ -152,15 +171,6 @@ func (m Migrator) CreateConstraint(value interface{}, name string) error {
 
 func (m Migrator) DropConstraint(value interface{}, name string) error {
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		for _, chk := range stmt.Schema.ParseCheckConstraints() {
-			if chk.Name == name {
-				return m.DB.Exec(
-					"ALTER TABLE ? DROP CHECK ?",
-					clause.Table{Name: stmt.Table}, clause.Column{Name: name},
-				).Error
-			}
-		}
-
 		return m.DB.Exec(
 			"ALTER TABLE ? DROP CONSTRAINT ?",
 			clause.Table{Name: stmt.Table}, clause.Column{Name: name},
@@ -172,32 +182,38 @@ func (m Migrator) HasConstraint(value interface{}, name string) bool {
 	var count int64
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
 		return m.DB.Raw(
-			"SELECT COUNT(*) FROM USER_CONSTRAINTS WHERE TABLE_NAME = ? AND CONSTRAINT_NAME = ?", stmt.Table, name,
+			"SELECT COUNT(*) FROM USER_CONSTRAINTS WHERE TABLE_NAME = ? AND CONSTRAINT_NAME = ?",
+			oracleDictName(stmt.Table),
+			oracleDictName(name),
 		).Row().Scan(&count)
 	}) == nil && count > 0
 }
 
 func (m Migrator) DropIndex(value interface{}, name string) error {
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		if idx := stmt.Schema.LookIndex(name); idx != nil {
-			name = idx.Name
+		if stmt.Schema != nil {
+			if idx := stmt.Schema.LookIndex(name); idx != nil {
+				name = idx.Name
+			}
 		}
 
-		return m.DB.Exec("DROP INDEX ?", clause.Column{Name: name}, clause.Table{Name: stmt.Table}).Error
+		return m.DB.Exec("DROP INDEX ?", clause.Column{Name: name}).Error
 	})
 }
 
 func (m Migrator) HasIndex(value interface{}, name string) bool {
 	var count int64
 	m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		if idx := stmt.Schema.LookIndex(name); idx != nil {
-			name = idx.Name
+		if stmt.Schema != nil {
+			if idx := stmt.Schema.LookIndex(name); idx != nil {
+				name = idx.Name
+			}
 		}
 
 		return m.DB.Raw(
 			"SELECT COUNT(*) FROM USER_INDEXES WHERE TABLE_NAME = ? AND INDEX_NAME = ?",
-			m.Migrator.DB.NamingStrategy.TableName(stmt.Table),
-			m.Migrator.DB.NamingStrategy.IndexName(stmt.Table, name),
+			oracleDictName(stmt.Table),
+			oracleDictName(name),
 		).Row().Scan(&count)
 	})
 
@@ -206,34 +222,48 @@ func (m Migrator) HasIndex(value interface{}, name string) bool {
 
 // https://docs.oracle.com/database/121/SPATL/alter-index-rename.htm
 func (m Migrator) RenameIndex(value interface{}, oldName, newName string) error {
-	panic("TODO")
-}
-
-func (m Migrator) TryRemoveOnUpdate(value interface{}) error {
 	return m.RunWithValue(value, func(stmt *gorm.Statement) error {
-		for _, rel := range stmt.Schema.Relationships.Relations {
-			constraint := rel.ParseConstraint()
-			if constraint != nil {
-				rel.Field.TagSettings["CONSTRAINT"] = strings.ReplaceAll(rel.Field.TagSettings["CONSTRAINT"], fmt.Sprintf("ON UPDATE %s", constraint.OnUpdate), "")
+		if stmt.Schema != nil {
+			if idx := stmt.Schema.LookIndex(oldName); idx != nil {
+				oldName = idx.Name
 			}
 		}
-		return nil
+		return m.DB.Exec(
+			"ALTER INDEX ? RENAME TO ?",
+			clause.Column{Name: oldName}, clause.Column{Name: newName},
+		).Error
 	})
 }
 
-func (m Migrator) TryQuotifyReservedWords(values []interface{}) error {
-	return m.RunWithValue(values, func(stmt *gorm.Statement) error {
-		for idx, v := range stmt.Schema.DBNames {
-			if IsReservedWord(v) {
-				stmt.Schema.DBNames[idx] = fmt.Sprintf(`"%s"`, v)
+func (m Migrator) TryRemoveOnUpdate(values ...interface{}) error {
+	for _, value := range values {
+		err := m.RunWithValue(value, func(stmt *gorm.Statement) error {
+			if stmt.Schema == nil {
+				return nil
 			}
+			for _, rel := range stmt.Schema.Relationships.Relations {
+				if rel.Field == nil || rel.Field.TagSettings == nil {
+					continue
+				}
+				if constraint := rel.ParseConstraint(); constraint != nil && constraint.OnUpdate != "" {
+					rel.Field.TagSettings["CONSTRAINT"] = strings.ReplaceAll(
+						rel.Field.TagSettings["CONSTRAINT"],
+						fmt.Sprintf("ON UPDATE %s", constraint.OnUpdate),
+						"",
+					)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
+	}
+	return nil
+}
 
-		for _, v := range stmt.Schema.Fields {
-			if IsReservedWord(v.DBName) {
-				v.DBName = fmt.Sprintf(`"%s"`, v.DBName)
-			}
-		}
-		return nil
-	})
+// TryQuotifyReservedWords is kept for API compatibility.
+// Reserved words are now quoted at SQL build time by Dialector.QuoteTo without mutating cached schemas.
+func (m Migrator) TryQuotifyReservedWords(values []interface{}) error {
+	return nil
 }

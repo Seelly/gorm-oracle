@@ -1,30 +1,38 @@
 package oracle
 
-import (
-	"strings"
+import "strings"
 
-	"github.com/emirpasic/gods/sets/hashset"
-	"github.com/thoas/go-funk"
-)
-
-var ReservedWords = hashset.New(funk.Map(ReservedWordsList, func(s string) interface{} { return s }).([]interface{})...)
+var ReservedWords = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(ReservedWordsList))
+	for _, w := range ReservedWordsList {
+		m[w] = struct{}{}
+	}
+	return m
+}()
 
 func IsReservedWord(v string) bool {
-	return ReservedWords.Contains(strings.ToUpper(v))
+	_, ok := ReservedWords[strings.ToUpper(v)]
+	return ok
 }
 
 var ReservedWordsList = []string{
-	"AGGREGATE", "AGGREGATES", "ALL", "ALLOW", "ANALYZE", "ANCESTOR", "AND", "ANY", "AS", "ASC", "AT", "AVG", "BETWEEN",
-	"BINARY_DOUBLE", "BINARY_FLOAT", "BLOB", "BRANCH", "BUILD", "BY", "BYTE", "CASE", "CAST", "CHAR", "CHILD", "CLEAR",
-	"CLOB", "COMMIT", "COMPILE", "CONSIDER", "COUNT", "DATATYPE", "DATE", "DATE_MEASURE", "DAY", "DECIMAL", "DELETE",
-	"DESC", "DESCENDANT", "DIMENSION", "DISALLOW", "DIVISION", "DML", "ELSE", "END", "ESCAPE", "EXECUTE", "FIRST",
-	"FLOAT", "FOR", "FROM", "HIERARCHIES", "HIERARCHY", "HOUR", "IGNORE", "IN", "INFINITE", "INSERT", "INTEGER",
-	"INTERVAL", "INTO", "IS", "LAST", "LEAF_DESCENDANT", "LEAVES", "LEVEL", "LIKE", "LIKEC", "LIKE2", "LIKE4", "LOAD",
-	"LOCAL", "LOG_SPEC", "LONG", "MAINTAIN", "MAX", "MEASURE", "MEASURES", "MEMBER", "MEMBERS", "MERGE", "MLSLABEL",
-	"MIN", "MINUTE", "MODEL", "MONTH", "NAN", "NCHAR", "NCLOB", "NO", "NONE", "NOT", "NULL", "NULLS", "NUMBER",
-	"NVARCHAR2", "OF", "OLAP", "OLAP_DML_EXPRESSION", "ON", "ONLY", "OPERATOR", "OR", "ORDER", "OVER", "OVERFLOW",
-	"PARALLEL", "PARENT", "PLSQL", "PRUNE", "RAW", "RELATIVE", "ROOT_ANCESTOR", "ROWID", "SCN", "SECOND", "SELF",
-	"SERIAL", "SET", "SOLVE", "SOME", "SORT", "SPEC", "SUM", "SYNCH", "TEXT_MEASURE", "THEN", "TIME", "TIMESTAMP",
-	"TO", "UNBRANCH", "UPDATE", "USING", "VALIDATE", "VALUES", "VARCHAR2", "WHEN", "WHERE", "WITHIN", "WITH", "YEAR",
-	"ZERO", "ZONE",
+	"ACCESS", "ADD", "AGGREGATE", "AGGREGATES", "ALL", "ALLOW", "ALTER", "ANALYZE", "ANCESTOR", "AND", "ANY", "AS",
+	"ASC", "AT", "AUDIT", "AVG", "BETWEEN", "BINARY_DOUBLE", "BINARY_FLOAT", "BLOB", "BRANCH", "BUILD", "BY", "BYTE",
+	"CASE", "CAST", "CHAR", "CHECK", "CHILD", "CLEAR", "CLOB", "CLUSTER", "COLUMN", "COLUMNS", "COMMENT", "COMMIT",
+	"COMPILE", "COMPRESS", "CONNECT", "CONSIDER", "COUNT", "CREATE", "CURRENT", "DATATYPE", "DATE", "DATE_MEASURE",
+	"DAY", "DECIMAL", "DEFAULT", "DELETE", "DESC", "DESCENDANT", "DIMENSION", "DISALLOW", "DISTINCT", "DIVISION",
+	"DML", "DROP", "ELSE", "END", "ESCAPE", "EXCLUSIVE", "EXECUTE", "EXISTS", "FILE", "FIRST", "FLOAT", "FOR",
+	"FOREIGN", "FROM", "GRANT", "GROUP", "HAVING", "HIERARCHIES", "HIERARCHY", "HOUR", "IDENTIFIED", "IGNORE",
+	"IMMEDIATE", "IN", "INCREMENT", "INDEX", "INDEXES", "INFINITE", "INITIAL", "INSERT", "INTEGER", "INTERSECT",
+	"INTERVAL", "INTO", "IS", "KEY", "LAST", "LEAF_DESCENDANT", "LEAVES", "LEVEL", "LIKE", "LIKEC", "LIKE2", "LIKE4",
+	"LOAD", "LOCAL", "LOCK", "LOG_SPEC", "LONG", "MAINTAIN", "MAX", "MAXEXTENTS", "MEASURE", "MEASURES", "MEMBER",
+	"MEMBERS", "MERGE", "MINUS", "MLSLABEL", "MIN", "MINUTE", "MODE", "MODEL", "MODIFY", "MONTH", "NAN", "NCHAR",
+	"NCLOB", "NO", "NOAUDIT", "NOCOMPRESS", "NONE", "NOT", "NOWAIT", "NULL", "NULLS", "NUMBER", "NVARCHAR2", "OF",
+	"OFFLINE", "OLAP", "OLAP_DML_EXPRESSION", "ON", "ONLINE", "ONLY", "OPERATOR", "OPTION", "OR", "ORDER", "OVER",
+	"OVERFLOW", "PARALLEL", "PARENT", "PCTFREE", "PLSQL", "PRIMARY", "PRIOR", "PRUNE", "PUBLIC", "RAW", "REFERENCES",
+	"RELATIVE", "RENAME", "RESOURCE", "REVOKE", "ROOT_ANCESTOR", "ROW", "ROWID", "ROWNUM", "ROWS", "SCN", "SECOND",
+	"SELECT", "SELF", "SEQUENCE", "SERIAL", "SESSION", "SET", "SHARE", "SIZE", "SMALLINT", "SOLVE", "SOME", "SORT",
+	"SPEC", "START", "SUCCESSFUL", "SUM", "SYNCH", "SYNONYM", "SYSDATE", "TABLE", "TEXT_MEASURE", "THEN", "TIME",
+	"TIMESTAMP", "TO", "TRIGGER", "UID", "UNBRANCH", "UNION", "UNIQUE", "UPDATE", "USER", "USING", "VALIDATE",
+	"VALUES", "VARCHAR", "VARCHAR2", "VIEW", "WHEN", "WHERE", "WHENEVER", "WITH", "WITHIN", "YEAR", "ZERO", "ZONE",
 }

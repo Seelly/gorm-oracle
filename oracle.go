@@ -10,7 +10,6 @@ import (
 
 	"github.com/seelly/gorm-oracle/clauses"
 	oracle "github.com/sijms/go-ora/v2"
-	"github.com/thoas/go-funk"
 	"gorm.io/gorm"
 	"gorm.io/gorm/callbacks"
 	"gorm.io/gorm/clause"
@@ -259,17 +258,19 @@ func (d Dialector) QuoteTo(writer clause.Writer, str string) {
 var numericPlaceholder = regexp.MustCompile(`:(\d+)`)
 
 func (d Dialector) Explain(sql string, vars ...interface{}) string {
-	return logger.ExplainSQL(sql, numericPlaceholder, `'`, funk.Map(vars, func(v interface{}) interface{} {
-		switch v := v.(type) {
-		case bool:
-			if v {
-				return 1
+	mapped := make([]interface{}, len(vars))
+	for i, v := range vars {
+		if b, ok := v.(bool); ok {
+			if b {
+				mapped[i] = 1
+			} else {
+				mapped[i] = 0
 			}
-			return 0
-		default:
-			return v
+		} else {
+			mapped[i] = v
 		}
-	}).([]interface{})...)
+	}
+	return logger.ExplainSQL(sql, numericPlaceholder, `'`, mapped...)
 }
 
 func (d Dialector) DataTypeOf(field *schema.Field) string {
