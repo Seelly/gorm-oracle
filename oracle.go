@@ -131,7 +131,7 @@ func (d Dialector) RewriteWhere(c clause.Clause, builder clause.Builder) {
 				builder.WriteString(`)`)
 				wrapInParentheses = false
 			} else {
-				if e, ok := expr.(clause.IN); ok {
+				if e, ok := expr.(clause.IN); ok && len(e.Values) > 0 {
 					if values, ok := e.Values[0].([]interface{}); ok {
 						if len(values) > 1 {
 							newExpr := clauses.IN{
@@ -181,7 +181,7 @@ func (d Dialector) RewriteLimit(c clause.Clause, builder clause.Builder) {
 		}
 
 		_limitIntPtr, isIntPtr := interface{}(limit.Limit).(*int)
-		if isIntPtr && *_limitIntPtr > 0 {
+		if isIntPtr && _limitIntPtr != nil && *_limitIntPtr > 0 {
 			builder.WriteString(" FETCH NEXT ")
 			builder.WriteString(strconv.Itoa(*_limitIntPtr))
 			builder.WriteString(" ROWS ONLY")

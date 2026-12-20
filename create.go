@@ -16,12 +16,11 @@ import (
 
 func Create(db *gorm.DB) {
 	stmt := db.Statement
-	sch := stmt.Schema
-	boundVars := make(map[string]int)
-
-	if stmt == nil || sch == nil {
+	if stmt == nil || stmt.Schema == nil {
 		return
 	}
+	sch := stmt.Schema
+	boundVars := make(map[string]int)
 
 	hasDefaultValues := len(sch.FieldsWithDefaultDBValue) > 0
 
@@ -33,6 +32,9 @@ func Create(db *gorm.DB) {
 
 	if stmt.SQL.String() == "" {
 		values := callbacks.ConvertToCreateValues(stmt)
+		if len(values.Values) == 0 {
+			return
+		}
 		onConflict, hasConflict := stmt.Clauses["ON CONFLICT"].Expression.(clause.OnConflict)
 		// are all columns in value the primary fields in schema only?
 		if hasConflict && funk.Contains(
